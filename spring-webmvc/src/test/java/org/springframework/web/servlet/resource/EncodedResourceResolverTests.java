@@ -125,6 +125,43 @@ public class EncodedResourceResolverTests {
 		assertThat(condition1).isFalse();
 	}
 
+	@Test  // CVE-2026-22741
+	public void resolveWithUnsupportedEncodingDoesNotPoisonCache(GzippedFiles gzippedFiles) {
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+
+		// 1. Accept-Encoding that only contains "gzip" as a substring must not select the .gz variant
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "xgzip, identity;gzip");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+
+		// 2. A subsequent client without Accept-Encoding must not get an encoded variant from the cache
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file).get())
+				.isNotInstanceOf(HttpResource.class);
+	}
+
+	@Test
+	public void resolveGzippedWithMixedCaseAndQualityValues(GzippedFiles gzippedFiles) {
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "deflate;q=0.5, GZip;q=1.0");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file + ".gz").getDescription());
+		assertThat(resolved).isInstanceOf(HttpResource.class);
+		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file + "+encoding=gzip"))
+				.isNotNull();
+	}
+
 	@Test  // SPR-13149
 	public void resolveWithNullRequest() {
 		String file = "js/foo.js";

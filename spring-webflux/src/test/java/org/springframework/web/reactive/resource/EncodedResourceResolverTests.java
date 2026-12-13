@@ -51,16 +51,18 @@ public class EncodedResourceResolverTests {
 
 	private List<Resource> locations;
 
+	private Cache cache;
+
 
 	@BeforeEach
 	public void setup() {
-		Cache cache = new ConcurrentMapCache("resourceCache");
+		this.cache = new ConcurrentMapCache("resourceCache");
 
 		VersionResourceResolver versionResolver = new VersionResourceResolver();
 		versionResolver.setStrategyMap(Collections.singletonMap("/**", new ContentVersionStrategy()));
 
 		List<ResourceResolver> resolvers = new ArrayList<>();
-		resolvers.add(new CachingResourceResolver(cache));
+		resolvers.add(new CachingResourceResolver(this.cache));
 		resolvers.add(new EncodedResourceResolver());
 		resolvers.add(versionResolver);
 		resolvers.add(new PathResourceResolver());
@@ -133,6 +135,47 @@ public class EncodedResourceResolverTests {
 		assertThat(resolved.getFilename()).isEqualTo(getResource(file).getFilename());
 		boolean condition1 = resolved instanceof HttpResource;
 		assertThat(condition1).isFalse();
+	}
+
+	@Test  // CVE-2026-22741
+	public void resolveWithUnsupportedEncodingDoesNotPoisonCache(GzippedFiles gzippedFiles) {
+
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+
+		// 1. Accept-Encoding that only contains "gzip" as a substring must not select the .gz variant
+
+		MockServerWebExchange exchange = MockServerWebExchange.from(
+				MockServerHttpRequest.get("/js/foo.js").header("Accept-Encoding", "xgzip, identity;gzip"));
+		Resource resolved = this.resolver.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+
+		// 2. A subsequent client without Accept-Encoding must not get an encoded variant from the cache
+
+		exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/js/foo.js"));
+		resolved = this.resolver.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file).get())
+				.isNotInstanceOf(HttpResource.class);
+	}
+
+	@Test
+	public void resolveGzippedWithMixedCaseAndQualityValues(GzippedFiles gzippedFiles) {
+
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+		MockServerWebExchange exchange = MockServerWebExchange.from(
+				MockServerHttpRequest.get("/js/foo.js").header("Accept-Encoding", "deflate;q=0.5, GZip;q=1.0"));
+		Resource resolved = this.resolver.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file + ".gz").getDescription());
+		assertThat(resolved).isInstanceOf(HttpResource.class);
+		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file + "+encoding=gzip"))
+				.isNotNull();
 	}
 
 	@Test  // SPR-13149
