@@ -49,6 +49,8 @@ public class EncodedResourceResolverTests {
 
 	private Cache cache;
 
+	private CachingResourceResolver cachingResolver;
+
 	@BeforeEach
 	public void setup() {
 		this.cache = new ConcurrentMapCache("resourceCache");
@@ -57,7 +59,8 @@ public class EncodedResourceResolverTests {
 		versionResolver.setStrategyMap(Collections.singletonMap("/**", new ContentVersionStrategy()));
 
 		List<ResourceResolver> resolvers = new ArrayList<>();
-		resolvers.add(new CachingResourceResolver(this.cache));
+		this.cachingResolver = new CachingResourceResolver(this.cache);
+		resolvers.add(this.cachingResolver);
 		resolvers.add(new EncodedResourceResolver());
 		resolvers.add(versionResolver);
 		resolvers.add(new PathResourceResolver());
@@ -144,7 +147,7 @@ public class EncodedResourceResolverTests {
 
 		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
 		assertThat(resolved).isNotInstanceOf(HttpResource.class);
-		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file).get())
+		assertThat(this.cache.get(this.cachingResolver.computeKey(request, file, this.locations)).get())
 				.isNotInstanceOf(HttpResource.class);
 	}
 
@@ -158,8 +161,9 @@ public class EncodedResourceResolverTests {
 
 		assertThat(resolved.getDescription()).isEqualTo(getResource(file + ".gz").getDescription());
 		assertThat(resolved).isInstanceOf(HttpResource.class);
-		assertThat(this.cache.get(CachingResourceResolver.RESOLVED_RESOURCE_CACHE_KEY_PREFIX + file + "+encoding=gzip"))
-				.isNotNull();
+		String cacheKey = this.cachingResolver.computeKey(request, file, this.locations);
+		assertThat(cacheKey).endsWith(file + "+encoding=gzip");
+		assertThat(this.cache.get(cacheKey)).isNotNull();
 	}
 
 	@Test  // SPR-13149
